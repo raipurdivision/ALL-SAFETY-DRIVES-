@@ -1,5 +1,7 @@
 
 
+
+
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -456,6 +458,16 @@
   .ds-row-save-btn:disabled{ opacity:0.55; cursor:default; }
   .ds-row-save-btn.saved{ background:var(--green); border-color:var(--green); }
   .ds-row-save-btn.error{ background:var(--red); border-color:var(--red); }
+  .ds-edit-input:disabled{
+    opacity:0.75; cursor:not-allowed; background:var(--steel-soft); color:var(--ink-soft);
+    border-color:var(--line);
+  }
+  .ds-row-unlock-btn{
+    font-size:11.5px; font-weight:600; padding:5px 10px;
+    border:1px solid var(--steel); background:var(--steel-soft); color:var(--ink-soft);
+    border-radius:3px; cursor:pointer; white-space:nowrap;
+  }
+  .ds-row-unlock-btn:hover{ background:var(--line); color:var(--ink); }
 
   /* Drive Sheet (Entry Sheet) table: white background, black/dark text */
   #dsTableWrapper{ background:#FFFFFF; }
@@ -479,6 +491,9 @@
   }
   #dsTableWrapper .ds-edit-input.saved{ background:#E6F7EC; color:#000000; border-color:#2E9B4F; }
   #dsTableWrapper .ds-edit-input.error{ background:#FCE8E6; color:#000000; border-color:#C0392B; }
+  #dsTableWrapper .ds-edit-input:disabled{ background:#EDEDED; color:#555555; border-color:#CCCCCC; }
+  #dsTableWrapper .ds-row-unlock-btn{ background:#EDEDED; color:#555555; border-color:#BBBBBB; }
+  #dsTableWrapper .ds-row-unlock-btn:hover{ background:#DDDDDD; color:#000000; }
 
   /* Dashboard tab stays dark mode overall — only the stat cards and the
      two chart boxes get a white background (with matching dark text so
@@ -2154,6 +2169,12 @@ renderCompletionDoughnut(data.total, data.c1Yes);
   // state kept for the currently loaded sheet, so filters can re-render
   // without re-fetching, and edits still save against the correct sheet row.
   let dsState = { sheetName: '', colLabels: [], dataRows: [] };
+  // rows (by their origIndex, matching data-row) that already have saved
+  // data in the sheet and are therefore locked from further editing until
+  // someone explicitly unlocks them again with the 🔒 button. Recomputed
+  // from the sheet's own data every time it loads, so it survives refresh
+  // and reopening the page.
+  let dsLockedRows = new Set();
 
   const dsFilterCli = document.getElementById('dsFilterCli');
   const dsFilterCrew = document.getElementById('dsFilterCrew');
@@ -2190,6 +2211,17 @@ renderCompletionDoughnut(data.total, data.c1Yes);
     const dataRows = rows.slice(0, lastNonBlank + 1);
 
     dsState = { sheetName: sheetName, colLabels: colLabels, dataRows: dataRows };
+    // Lock any row that already has data saved in its editable columns
+    // (DATE OF COUNSELLING / PLACE / DONE / REMARKS) in the sheet itself.
+    // This makes "saved" state persist across refresh/reopen, since it's
+    // read back from the sheet instead of kept only in memory.
+    dsLockedRows = new Set();
+    dataRows.forEach((r, i) => {
+      const alreadyHasData = Object.keys(EDITABLE_COLS).some(colIdx =>
+        dsCellText(r, parseInt(colIdx, 10)).trim() !== ''
+      );
+      if(alreadyHasData) dsLockedRows.add(i);
+    });
     populateDsDesgnFilter(dataRows);
     renderDsTableBody();
   }
@@ -2267,6 +2299,8 @@ renderCompletionDoughnut(data.total, data.c1Yes);
 
     const trs = filtered.map(({row:r, origIndex:i}) => {
       const cells = r.c || [];
+      const isLocked = dsLockedRows.has(i);
+      const lockedAttr = isLocked ? ' disabled' : '';
       let cellsHtml = '';
       for(let colIdx=1; colIdx<cells.length; colIdx++){
         const label = colLabels[colIdx-1];
@@ -2282,13 +2316,13 @@ renderCompletionDoughnut(data.total, data.c1Yes);
             return `<option value="${o}"${sel}>${optLabel}</option>`;
           }).join('');
           cellsHtml += `<td class="ds-editable-cell ds-narrow-col">`
-            + `<select class="ds-edit-input" data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}">${optionsHtml}</select>`
+            + `<select class="ds-edit-input" data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}"${lockedAttr}>${optionsHtml}</select>`
             + `</td>`;
         } else if(colIdx === DS_DATE_COL){
           const isoVal = toIsoDate(text);
           cellsHtml += `<td class="ds-editable-cell ds-narrow-col">`
             + `<input type="date" class="ds-edit-input" value="${isoVal}" `
-            + `data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}">`
+            + `data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}"${lockedAttr}>`
             + `</td>`;
         } else if(colIdx === DS_PLACE_COL){
           const norm = text.trim().toUpperCase();
@@ -2300,19 +2334,21 @@ renderCompletionDoughnut(data.total, data.c1Yes);
             return `<option value="${o}"${sel}>${optLabel}</option>`;
           }).join('');
           cellsHtml += `<td class="ds-editable-cell ds-narrow-col">`
-            + `<select class="ds-edit-input" data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}">${optionsHtml}</select>`
+            + `<select class="ds-edit-input" data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}"${lockedAttr}>${optionsHtml}</select>`
             + `</td>`;
         } else if(EDITABLE_COLS[colIdx]){
           const safeVal = text.replace(/"/g, '&quot;');
           cellsHtml += `<td class="ds-editable-cell${narrowClass ? ' ds-narrow-col' : ''}">`
             + `<input type="text" class="ds-edit-input" value="${safeVal}" `
-            + `data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}">`
+            + `data-row="${i}" data-col="${colIdx}" data-sheet="${sheetName}"${lockedAttr}>`
             + `</td>`;
         } else {
           cellsHtml += `<td${narrowClass}>${text}</td>`;
         }
       }
-      cellsHtml += `<td><button type="button" class="ds-row-save-btn" data-row="${i}">💾 Save</button></td>`;
+      cellsHtml += isLocked
+        ? `<td><button type="button" class="ds-row-unlock-btn" data-row="${i}" title="This row was saved. Click to unlock it for editing.">✅ Saved</button></td>`
+        : `<td><button type="button" class="ds-row-save-btn" data-row="${i}">💾 Save</button></td>`;
       return `<tr data-row="${i}"><td class="sr-cell">${i+1}</td>${cellsHtml}</tr>`;
     });
     dsFullTableBody.innerHTML = trs.join('');
@@ -2337,6 +2373,17 @@ renderCompletionDoughnut(data.total, data.c1Yes);
 
     dsFullTableBody.querySelectorAll('.ds-row-save-btn').forEach(btn => {
       btn.addEventListener('click', function(){ saveDsRow(btn); });
+    });
+
+    // locked rows show an unlock button instead of Save — clicking it asks
+    // for confirmation, then re-opens just that row for editing again
+    dsFullTableBody.querySelectorAll('.ds-row-unlock-btn').forEach(btn => {
+      btn.addEventListener('click', function(){
+        const row = parseInt(btn.getAttribute('data-row'), 10);
+        if(!confirm('This entry was already saved. Unlock it to make changes?')) return;
+        dsLockedRows.delete(row);
+        renderDsTableBody();
+      });
     });
 
     updateDirtyCount();
@@ -2383,7 +2430,11 @@ renderCompletionDoughnut(data.total, data.c1Yes);
       if(idx >= rowBtns.length){
         dsSaveAllBtn.disabled = false;
         dsSaveAllBtn.textContent = fail === 0 ? `Saved ${ok} row(s) ✓` : `Saved ${ok}, ${fail} failed — check row(s)`;
-        setTimeout(() => { dsSaveAllBtn.innerHTML = '💾 Save All Changes'; }, 2500);
+        // re-render so any newly-saved rows switch to their locked state
+        setTimeout(() => {
+          dsSaveAllBtn.innerHTML = '💾 Save All Changes';
+          renderDsTableBody();
+        }, 1500);
         updateDirtyCount();
         return;
       }
@@ -2408,8 +2459,8 @@ renderCompletionDoughnut(data.total, data.c1Yes);
           btn.textContent = 'Saved ✓';
           btn.classList.add('saved');
           fields.forEach(f => f.classList.remove('dirty'));
+          dsLockedRows.add(parseInt(tr.getAttribute('data-row'), 10));
           ok++;
-          setTimeout(() => { btn.textContent = '💾 Save'; btn.classList.remove('saved'); }, 2000);
         } else {
           btn.textContent = 'Retry';
           btn.classList.add('error');
@@ -2467,7 +2518,14 @@ renderCompletionDoughnut(data.total, data.c1Yes);
         btn.textContent = 'Saved ✓';
         btn.classList.add('saved');
         fields.forEach(f => f.classList.remove('dirty'));
-        setTimeout(() => { btn.textContent = originalLabel; btn.classList.remove('saved'); }, 2000);
+        // lock this row once it's saved so the entry can't be changed again
+        // by accident — briefly show the green "Saved" state first, then
+        // re-render the row as locked (with an unlock option, just in case).
+        const rowIdx = parseInt(tr.getAttribute('data-row'), 10);
+        setTimeout(() => {
+          dsLockedRows.add(rowIdx);
+          renderDsTableBody();
+        }, 1200);
       } else {
         btn.textContent = 'Retry';
         btn.classList.add('error');
